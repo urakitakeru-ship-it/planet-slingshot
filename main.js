@@ -278,6 +278,22 @@ stageBtns.forEach((b) => {
   b.addEventListener("click", () => loadStage(Number(b.dataset.stage)));
 });
 
+// --- 【NEW】パネルの出し入れ（ゲーム画面を広く見せる）-------
+const uiEl = document.getElementById("ui");
+const panelToggle = document.getElementById("panelToggle");
+
+function collapsePanel() { uiEl.classList.add("collapsed"); panelToggle.classList.add("show"); }
+function expandPanel() { uiEl.classList.remove("collapsed"); panelToggle.classList.remove("show"); }
+
+// 「>」ボタンでパネルを戻す
+panelToggle.addEventListener("click", expandPanel);
+
+// パネルの外（ゲーム画面）をタップ/クリックしたら、パネルを左へ引っ込める
+document.addEventListener("pointerdown", (e) => {
+  if (uiEl.contains(e.target) || e.target === panelToggle) return; // パネル内・>ボタンは対象外
+  collapsePanel();
+});
+
 // =============================================================
 // アニメーションループ
 // =============================================================
