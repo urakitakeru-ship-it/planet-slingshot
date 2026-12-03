@@ -108,7 +108,6 @@ let fuel = 60;
 const velocity = new THREE.Vector3();
 let launchDir = new THREE.Vector3(0, 0, -1);
 let burning = false;
-let shownDist = 0;
 let aimLen = 7; // 照準線の長さ（ステージの大きさに合わせて変える）
 
 const THRUST = 3.0;    // 加速の強さ
@@ -251,7 +250,6 @@ const angleVal = document.getElementById("angleVal");
 const fuelVal = document.getElementById("fuelVal");
 const setupUi = document.getElementById("setupUi");
 const flightUi = document.getElementById("flightUi");
-const statusEl = document.getElementById("status");
 const resultEl = document.getElementById("result");
 const stageNameEl = document.getElementById("stageName");
 const stageBtns = document.querySelectorAll(".stageBtn");
@@ -343,27 +341,6 @@ function animate() {
       }
     }
   }
-
-  // いちばん近い惑星までの距離（表示用。終了後は止める）
-  if (state === "setup" || state === "flight") {
-    let min = Infinity;
-    for (const p of planets) min = Math.min(min, rocket.position.distanceTo(p.group.position));
-    shownDist = min;
-  }
-
-  // 状態の表示
-  let stateLabel;
-  if (state === "setup") stateLabel = "セットアップ中";
-  else if (state === "goal") stateLabel = "🎉 ゴール！成功！";
-  else if (state === "captured") stateLabel = "惑星に墜落した💥";
-  else if (state === "lost") stateLabel = "宇宙の彼方へ消えた…😵";
-  else stateLabel = burning ? "噴射中" : "慣性飛行中";
-
-  statusEl.innerHTML =
-    `残り燃料：${fuel.toFixed(0)}<br>` +
-    `速さ：${velocity.length().toFixed(1)}<br>` +
-    `最寄り惑星まで：${shownDist.toFixed(1)}<br>` +
-    `状態：${stateLabel}`;
 
   // 結果を画面中央に大きく表示
   if (state === "goal") {

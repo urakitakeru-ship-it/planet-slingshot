@@ -33,7 +33,11 @@
     #launchBtn { background: #41e0a0; }
     #cutBtn    { background: #ffcc55; }
     #resetBtn  { background: #6a7bbd; color: #fff; }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
+
+    /* 発射後の2ボタンを横1列に詰める */
+    #flightUi { display: flex; gap: 8px; }
+    #flightUi button { flex: 1; width: auto; margin-top: 0; font-size: 13px; padding: 10px 4px; }
 
     /* ステージ切り替え */
     #stageBar { display: flex; gap: 8px; margin-bottom: 6px; }
@@ -87,11 +91,9 @@
 
     <!-- 発射後に出る操作（最初は隠す） -->
     <div id="flightUi" class="hidden">
-      <button id="cutBtn">エンジン切り離し</button>
+      <button id="cutBtn">切り離し</button>
       <button id="resetBtn">やり直し</button>
     </div>
-
-    <div id="status"></div>
   </div>
 
   <!-- 成功/失敗を画面中央に大きく表示する場所（最初は隠す） -->
