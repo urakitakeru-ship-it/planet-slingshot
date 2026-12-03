@@ -26,6 +26,7 @@
     #launchBtn { background: #41e0a0; min-width: 170px; }
     #cutBtn    { background: #ffcc55; }
     #nextBtn   { background: #41e0a0; }
+    #contBtn   { background: #41e0a0; }
     #retryBtn, #resetBtn { background: #6a7bbd; color: #fff; }
     .hidden { display: none !important; }
 
@@ -35,11 +36,13 @@
 
     /* 解放済みステージの切り替え（画面上部。2つ以上解放されたら出る） */
     #stageBar {
-      position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
       z-index: 10; display: flex; gap: 6px; justify-content: center;
+      flex-wrap: wrap;                      /* 数が増えたら折り返す */
+      max-width: calc(100vw - 12px);
     }
     #stageBar button {
-      padding: 6px 14px; min-width: 0; border-radius: 8px; font-size: 13px;
+      padding: 6px 10px; min-width: 0; border-radius: 8px; font-size: 12px;
       background: rgba(42, 51, 80, 0.85); color: #cfe0ff; font-weight: bold;
       white-space: nowrap;                 /* 「ステージ1」を1行に */
     }
@@ -104,6 +107,7 @@
 
     <!-- 結果後に出る操作 -->
     <div id="resultUi" class="hidden">
+      <button id="contBtn" class="hidden">つづけて発射</button>
       <button id="nextBtn" class="hidden">次のステージへ</button>
       <button id="retryBtn">もう一度</button>
     </div>

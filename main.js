@@ -60,6 +60,21 @@ const goalDrop = new THREE.Line(
 goalDrop.visible = false;
 scene.add(goalDrop);
 
+// --- チェックポイント（道中で必ず通る場所。上下方向に回転）---
+const checkpoint = new THREE.Mesh(
+  new THREE.TorusGeometry(1.8, 0.3, 14, 40),
+  new THREE.MeshStandardMaterial({ color: 0xffcc55, emissive: 0x7a4e00, roughness: 0.4 })
+);
+checkpoint.visible = false;
+scene.add(checkpoint);
+// チェックポイントの高さ線
+const checkpointDrop = new THREE.Line(
+  new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0xffcc55, transparent: true, opacity: 0.5 })
+);
+checkpointDrop.visible = false;
+scene.add(checkpointDrop);
+
 // --- ロケット -----------------------------------------------
 const rocket = new THREE.Group();
 const bodyGeo = new THREE.CylinderGeometry(0.3, 0.3, 1.0, 16);
@@ -120,6 +135,13 @@ let aimLen = 7; // 照準線の長さ（ステージの大きさに合わせて�
 let currentAngle = 0;        // 左右角（度）
 let currentPitch = 0;        // 上下角＝仰角（度）。3Dステージだけ使う
 let is3D = false;            // 今のステージが3Dか
+let hasCheckpoint = false;   // このステージにチェックポイントがあるか
+let checkpointPassed = false;// それを通過したか（通過するまでゴールはロック）
+let goalsNeeded = 1;         // このステージをクリアするのに必要なゴール回数
+let goalCount = 0;           // これまでのゴール回数
+let prevRoute = [];          // 前回ゴールしたときのルート（UFO配置に使う）
+const routePoints = [];      // 今飛んでいるルートの記録
+let ufos = [];               // 出現中のUFO { mesh, anchor, phase }
 const ANGLE_STEP = 5;        // ‹ › を1回押すと動く角度
 const ANGLE_MAX = 80;        // 左右に振れる最大角度
 const PITCH_STEP = 5;        // ▼ ▲ を1回押すと動く角度
@@ -129,7 +151,9 @@ const PITCH_MAX = 85;        // 上向きの限界
 const THRUST = 3.0;    // 加速の強さ（燃料はなし。切り離すまで噴射）
 const MIN_R = 1.5;     // 引力を頭打ちにする最小距離（無限大防止）
 const GOAL_R = 2.5;    // ゴールとみなす距離
-const LOST_R = 70;     // 原点からこれ以上離れたら場外（失敗）
+const CHECK_R = 2.4;   // チェックポイント通過とみなす距離
+const UFO_R = 1.6;     // UFOに当たったとみなす距離
+const LOST_R = 90;     // 原点からこれ以上離れたら場外（失敗）
 
 // 左右角＋上下角 → 進む方向ベクトル（長さ1）
 // 左右: 0=奥(-Z)、+で右(+X)。上下: 0=水平、+で上(+Y)
@@ -183,6 +207,78 @@ const STAGES = [
       { x: 0, y: 0, z: -3, r: 1.7, gm: 150, move: null },
     ],
   },
+  {
+    // 動く惑星3つ（横・上下・横）。位相(phase)をずらしてバラバラに動く。
+    name: "ステージ5：動く惑星3つ（3D）",
+    threeD: true,
+    start: { x: 0, y: 0, z: 9 },
+    goal:  { x: 0, y: 6, z: -32 },
+    planets: [
+      { x: -5, y: 0, z: -4,  r: 1.5, gm: 140, move: { axis: "x", amp: 4, speed: 0.7, phase: 0 } },
+      { x: 5,  y: 3, z: -15, r: 1.5, gm: 140, move: { axis: "y", amp: 3, speed: 0.9, phase: 1 } },
+      { x: 0,  y: 0, z: -23, r: 1.5, gm: 140, move: { axis: "x", amp: 5, speed: 0.6, phase: 2 } },
+    ],
+  },
+  {
+    // 動く惑星4つ。上下・横・奥行きが入り混じってうねる。
+    name: "ステージ6：うねる惑星たち（3D）",
+    threeD: true,
+    start: { x: 0, y: 0,  z: 9 },
+    goal:  { x: 0, y: 10, z: -44 },
+    planets: [
+      { x: -6, y: 2, z: -5,  r: 1.4, gm: 130, move: { axis: "x", amp: 5, speed: 0.8, phase: 0 } },
+      { x: 6,  y: 0, z: -16, r: 1.4, gm: 130, move: { axis: "y", amp: 4, speed: 0.7, phase: 1.5 } },
+      { x: -5, y: 5, z: -26, r: 1.4, gm: 130, move: { axis: "x", amp: 5, speed: 0.9, phase: 3 } },
+      { x: 4,  y: 2, z: -35, r: 1.4, gm: 130, move: { axis: "z", amp: 4, speed: 0.6, phase: 2 } },
+    ],
+  },
+  {
+    // チェックポイント（上下に回転）を通ってからゴールへ。動く惑星2つ。
+    name: "ステージ7：チェックポイントの試練（3D）",
+    threeD: true,
+    start:      { x: 0,  y: 0, z: 9 },
+    checkpoint: { x: -6, y: 5, z: -16 },  // 先にここを通る（上下に回転中）
+    goal:       { x: 6,  y: 9, z: -36 },  // 反対側の高いゴール
+    planets: [
+      { x: 0,  y: 0, z: -6,  r: 1.5, gm: 140, move: { axis: "x", amp: 4, speed: 0.7, phase: 0 } },
+      { x: -2, y: 4, z: -26, r: 1.5, gm: 140, move: { axis: "y", amp: 3, speed: 0.8, phase: 1 } },
+    ],
+  },
+  {
+    // 3回ゴールでクリア。2回目以降は前回ルートにUFOが飛来する。
+    // 惑星配置はステージ1から流用。
+    name: "ステージ8：3回ゴール（動く惑星）",
+    goalsNeeded: 3,
+    start: { x: 0, z: 9 },
+    goal:  { x: 0, z: -13 },
+    planets: [
+      { x: 0, z: 0, r: 1.8, gm: 200, move: { axis: "x", amp: 6, speed: 0.6 } },
+    ],
+  },
+  {
+    // 惑星配置はステージ3（ジグザグ）から流用。
+    name: "ステージ9：3回ゴール（ジグザグ）",
+    goalsNeeded: 3,
+    start: { x: 0, z: 9 },
+    goal:  { x: 0, z: -42 },
+    planets: [
+      { x: -5, z: -7,  r: 1.6, gm: 150, move: null },
+      { x: 5,  z: -25, r: 1.6, gm: 150, move: null },
+    ],
+  },
+  {
+    // 惑星配置はステージ5（3D・動く惑星3つ）から流用。
+    name: "ステージ10：3回ゴール（3D・動く惑星3つ）",
+    goalsNeeded: 3,
+    threeD: true,
+    start: { x: 0, y: 0, z: 9 },
+    goal:  { x: 0, y: 6, z: -32 },
+    planets: [
+      { x: -5, y: 0, z: -4,  r: 1.5, gm: 140, move: { axis: "x", amp: 4, speed: 0.7, phase: 0 } },
+      { x: 5,  y: 3, z: -15, r: 1.5, gm: 140, move: { axis: "y", amp: 3, speed: 0.9, phase: 1 } },
+      { x: 0,  y: 0, z: -23, r: 1.5, gm: 140, move: { axis: "x", amp: 5, speed: 0.6, phase: 2 } },
+    ],
+  },
 ];
 let currentStage = 0;
 
@@ -211,6 +307,53 @@ function makePlanet(r) {
   return group;
 }
 
+// --- UFO（2回目以降の挑戦で前回ルートに飛来する邪魔者）---
+function makeUfo() {
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 20, 12),
+    new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.6, roughness: 0.3, emissive: 0x20232c })
+  );
+  disc.scale.set(1.3, 0.4, 1.3); // 平たい円盤に
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.5, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0x66ddff, emissive: 0x124455, metalness: 0.2, roughness: 0.2 })
+  );
+  dome.position.y = 0.25;
+  g.add(disc, dome);
+  return g;
+}
+
+// ルート(点の配列)を弧長で区切り、fracs(例 0.25,0.5,0.75)の位置の点を返す
+function routePointsAt(route, fracs) {
+  const cum = [0];
+  for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + route[i].distanceTo(route[i - 1]));
+  const total = cum[cum.length - 1] || 1;
+  return fracs.map((f) => {
+    const target = f * total;
+    let i = 1;
+    while (i < cum.length && cum[i] < target) i++;
+    if (i >= route.length) return route[route.length - 1].clone();
+    const seg = cum[i] - cum[i - 1] || 1;
+    const localT = (target - cum[i - 1]) / seg;
+    return route[i - 1].clone().lerp(route[i], localT);
+  });
+}
+
+// 前回ルートの 1/4・2/4・3/4 にUFOを3個置く（2回目以降だけ）
+function setupUfos() {
+  for (const u of ufos) scene.remove(u.mesh);
+  ufos = [];
+  if (goalsNeeded <= 1 || goalCount < 1 || prevRoute.length < 4) return;
+  const anchors = routePointsAt(prevRoute, [0.25, 0.5, 0.75]);
+  for (const a of anchors) {
+    const mesh = makeUfo();
+    mesh.position.copy(a);
+    scene.add(mesh);
+    ufos.push({ mesh, anchor: a.clone(), phase: Math.random() * Math.PI * 2 });
+  }
+}
+
 // 今のステージの惑星たち（loadStage で作り替える）
 let planets = [];
 
@@ -220,6 +363,9 @@ function frameStage(stage) {
     new THREE.Vector3(stage.start.x, stage.start.y || 0, stage.start.z),
     new THREE.Vector3(stage.goal.x, stage.goal.y || 0, stage.goal.z),
     ...stage.planets.map((p) => new THREE.Vector3(p.x, p.y || 0, p.z)),
+    ...(stage.checkpoint
+      ? [new THREE.Vector3(stage.checkpoint.x, stage.checkpoint.y || 0, stage.checkpoint.z)]
+      : []),
   ];
   const box = new THREE.Box3().setFromPoints(pts);
   const center = box.getCenter(new THREE.Vector3());
@@ -246,6 +392,12 @@ function loadStage(index) {
 
   const stage = STAGES[index];
   is3D = !!stage.threeD;
+  // 複数回ゴール＆UFOの初期化
+  goalsNeeded = stage.goalsNeeded || 1;
+  goalCount = 0;
+  prevRoute = [];
+  for (const u of ufos) scene.remove(u.mesh);
+  ufos = [];
   for (const def of stage.planets) {
     const group = makePlanet(def.r);
     group.position.set(def.x, def.y || 0, def.z);
@@ -262,10 +414,37 @@ function loadStage(index) {
     new THREE.Vector3(goal.position.x, 0, goal.position.z),
   ]);
   goalDrop.visible = is3D && goal.position.y > 0.1;
+
+  // チェックポイント（あれば配置。高さ線も）
+  hasCheckpoint = !!stage.checkpoint;
+  if (hasCheckpoint) {
+    checkpoint.position.set(stage.checkpoint.x, stage.checkpoint.y || 0, stage.checkpoint.z);
+    checkpoint.rotation.set(0, 0, 0);
+    checkpoint.visible = true;
+    checkpointDrop.geometry.setFromPoints([
+      checkpoint.position.clone(),
+      new THREE.Vector3(checkpoint.position.x, 0, checkpoint.position.z),
+    ]);
+    checkpointDrop.visible = is3D && checkpoint.position.y > 0.1;
+  } else {
+    checkpoint.visible = false;
+    checkpointDrop.visible = false;
+  }
   frameStage(stage);
 
   currentStage = index;
   resetToSetup();
+}
+
+// ゴールの見た目：チェックポイント未通過はロック(灰)、通過で緑に
+function setGoalLocked(locked) {
+  if (locked) {
+    goal.material.color.set(0x7a8699);
+    goal.material.emissive.set(0x242a33);
+  } else {
+    goal.material.color.set(0x66ff88);
+    goal.material.emissive.set(0x229955);
+  }
 }
 
 // =============================================================
@@ -281,20 +460,12 @@ const angleReadout = document.getElementById("angleReadout");
 const pitchRow = document.getElementById("pitchRow");
 const pitchReadout = document.getElementById("pitchReadout");
 const nextBtn = document.getElementById("nextBtn");
+const contBtn = document.getElementById("contBtn");
+const retryBtn = document.getElementById("retryBtn");
 
-// 解放済みステージの切り替えボタンを作り直す（2つ以上解放されたら表示）
+// ステージ切替ボタンは今は非表示（進行は「次のステージへ」だけ）
 function buildStageBar() {
-  const unlocked = getUnlocked();
-  stageBar.innerHTML = "";
-  if (unlocked < 1) { stageBar.classList.add("hidden"); return; }
-  stageBar.classList.remove("hidden");
-  for (let i = 0; i <= unlocked && i < STAGES.length; i++) {
-    const b = document.createElement("button");
-    b.textContent = "ステージ" + (i + 1);
-    b.classList.toggle("active", i === currentStage);
-    b.addEventListener("click", () => loadStage(i));
-    stageBar.appendChild(b);
-  }
+  stageBar.classList.add("hidden");
 }
 
 // 照準（ロケットの向きと緑の線）を今の角度に合わせる
@@ -324,6 +495,13 @@ function resetToSetup() {
   flame.visible = false;
   rocket.visible = true;
   if (!is3D) currentPitch = 0; // 2Dステージは必ず水平（上下角なし）
+  // チェックポイントを未通過に戻す（通過済みで消えていたら出し直す）
+  checkpointPassed = false;
+  checkpoint.visible = hasCheckpoint;
+  checkpointDrop.visible = hasCheckpoint && is3D && checkpoint.position.y > 0.1;
+  setGoalLocked(hasCheckpoint); // チェックポイントがあるステージはゴールをロック表示
+  routePoints.length = 0;       // 今回のルート記録をリセット
+  setupUfos();                  // 2回目以降なら前回ルートにUFOを配置
   clearTrail();
   setupUi.classList.remove("hidden");
   flightUi.classList.add("hidden");
@@ -337,15 +515,29 @@ function resetToSetup() {
   updateAimCtrlPos();
 }
 
-// 結果（成功 or 失敗）になったら下のボタンを出す
+// 結果（クリア or 失敗）になったら下のボタンを出す
 function showResultUi(won) {
   setupUi.classList.add("hidden");
   stageBar.classList.add("hidden");
   flightUi.classList.add("hidden");
   resultUi.classList.remove("hidden");
   aimCtrl.classList.add("hidden");
+  contBtn.classList.add("hidden");
+  retryBtn.classList.remove("hidden");
   const hasNext = won && currentStage + 1 < STAGES.length;
   nextBtn.classList.toggle("hidden", !hasNext);
+}
+
+// 途中のゴール（まだ規定回数に達していない）：つづけて発射だけ出す
+function showRoundClear() {
+  setupUi.classList.add("hidden");
+  stageBar.classList.add("hidden");
+  flightUi.classList.add("hidden");
+  resultUi.classList.remove("hidden");
+  aimCtrl.classList.add("hidden");
+  contBtn.classList.remove("hidden");
+  nextBtn.classList.add("hidden");
+  retryBtn.classList.add("hidden");
 }
 
 // --- ボタンの動作 ---
@@ -383,7 +575,8 @@ document.getElementById("cutBtn").addEventListener("click", () => {
 });
 
 document.getElementById("resetBtn").addEventListener("click", resetToSetup);
-document.getElementById("retryBtn").addEventListener("click", resetToSetup);
+retryBtn.addEventListener("click", resetToSetup);
+contBtn.addEventListener("click", resetToSetup); // つづけて発射（同じステージの次のラウンド）
 nextBtn.addEventListener("click", () => loadStage(currentStage + 1));
 
 // =============================================================
@@ -397,11 +590,12 @@ function animate() {
   if (dt > 0.05) dt = 0.05;
   t += dt;
 
-  // 動く惑星があれば動かす（基準位置 base からの往復）
+  // 動く惑星があれば動かす（基準位置 base からの往復。phase で位相をずらせる）
   for (const p of planets) {
     if (p.move) {
-      const off = p.move.amp * Math.sin(t * p.move.speed);
+      const off = p.move.amp * Math.sin(t * p.move.speed + (p.move.phase || 0));
       if (p.move.axis === "x") p.group.position.x = p.baseX + off;
+      else if (p.move.axis === "y") p.group.position.y = p.baseY + off;
       else p.group.position.z = p.baseZ + off;
     }
   }
@@ -409,6 +603,18 @@ function animate() {
   // 演出
   goal.rotation.z += 0.01;
   stars.rotation.y += 0.0003;
+  if (checkpoint.visible) checkpoint.rotation.x += 0.03; // チェックポイントは上下方向に回転
+
+  // UFOは前回ルート上のアンカーの周りを飛び回る
+  for (const u of ufos) {
+    const a = u.anchor;
+    u.mesh.position.set(
+      a.x + Math.cos(t * 1.5 + u.phase) * 1.4,
+      a.y + Math.sin(t * 2.2 + u.phase) * 1.1,
+      a.z + Math.sin(t * 1.5 + u.phase) * 1.4
+    );
+    u.mesh.rotation.y += 0.06;
+  }
 
   // 発射前は ‹ › ボタンをロケットの位置に合わせ続ける
   if (state === "setup") updateAimCtrlPos();
@@ -435,31 +641,66 @@ function animate() {
 
     // (4) 軌跡を描く
     pushTrail(rocket.position);
+    routePoints.push(rocket.position.clone()); // 次回のUFO配置用にルートを記録
 
-    // (5) 判定：ゴール → 場外 → 墜落（どれかの惑星に近すぎ）
-    if (rocket.position.distanceTo(goal.position) < GOAL_R) {
-      state = "goal"; burning = false; flame.visible = false;
-      if (currentStage + 1 < STAGES.length) unlockStage(currentStage + 1);
-      showResultUi(true);
+    // (4.5) チェックポイント通過判定（通ったらゴールのロックが解ける）
+    if (hasCheckpoint && !checkpointPassed &&
+        rocket.position.distanceTo(checkpoint.position) < CHECK_R) {
+      checkpointPassed = true;
+      checkpoint.visible = false;
+      checkpointDrop.visible = false;
+      setGoalLocked(false); // ゴールが緑になって入れるようになる
+    }
+
+    // (5) 判定：ゴール → 場外 → 墜落(惑星) → UFO衝突
+    //     チェックポイントがあるステージは、通過済みでないとゴールにならない。
+    if (rocket.position.distanceTo(goal.position) < GOAL_R && (!hasCheckpoint || checkpointPassed)) {
+      burning = false; flame.visible = false;
+      prevRoute = routePoints.slice(); // このラウンドのルートを次回UFO用に保存
+      goalCount++;
+      if (goalCount >= goalsNeeded) {
+        state = "goal"; // ステージクリア
+        if (currentStage + 1 < STAGES.length) unlockStage(currentStage + 1);
+        showResultUi(true);
+      } else {
+        state = "roundclear"; // まだ途中（つづけて発射）
+        showRoundClear();
+      }
     } else if (rocket.position.length() > LOST_R) {
       state = "lost"; burning = false; flame.visible = false;
       showResultUi(false);
     } else {
+      let crashed = false;
       for (const p of planets) {
         if (rocket.position.distanceTo(p.group.position) < p.r + 0.3) {
-          state = "captured"; burning = false; flame.visible = false; rocket.visible = false;
-          showResultUi(false);
-          break;
+          state = "captured"; crashed = true; break;
         }
+      }
+      if (!crashed) {
+        for (const u of ufos) {
+          if (rocket.position.distanceTo(u.mesh.position) < UFO_R) {
+            state = "ufo"; crashed = true; break;
+          }
+        }
+      }
+      if (crashed) {
+        burning = false; flame.visible = false; rocket.visible = false;
+        showResultUi(false);
       }
     }
   }
 
   // 結果を画面中央に大きく表示
   if (state === "goal") {
-    resultEl.textContent = "🎉 ゴール！"; resultEl.style.color = "#66ff99"; resultEl.classList.remove("hidden");
+    resultEl.textContent = goalsNeeded > 1 ? `🎉 クリア！(${goalCount}/${goalsNeeded})` : "🎉 ゴール！";
+    resultEl.style.color = "#66ff99"; resultEl.classList.remove("hidden");
+  } else if (state === "roundclear") {
+    resultEl.textContent = `✅ ゴール！(${goalCount}/${goalsNeeded})`;
+    resultEl.style.color = "#66ff99"; resultEl.classList.remove("hidden");
   } else if (state === "captured") {
     resultEl.textContent = "💥 墜落…"; resultEl.style.color = "#ff6a6a"; resultEl.classList.remove("hidden");
+  } else if (state === "ufo") {
+    resultEl.textContent = "🛸 UFOに衝突…"; resultEl.style.color = "#ff6a6a"; resultEl.classList.remove("hidden");
   } else if (state === "lost") {
     resultEl.textContent = "😵 見失った…"; resultEl.style.color = "#9fb0d8"; resultEl.classList.remove("hidden");
   } else {
@@ -472,6 +713,9 @@ function animate() {
 
 loadStage(0); // 最初はステージ1
 animate();
+
+// デバッグ用：コンソールで __go(7) などで任意のステージへ（1=index0）
+window.__go = loadStage;
 
 // --- リサイズ対応 -------------------------------------------
 addEventListener("resize", () => {
