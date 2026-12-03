@@ -100,6 +100,11 @@ rocket.scale.setScalar(1.6);
 scene.add(rocket);
 
 const START_POS = new THREE.Vector3(0, 0, 9); // 発射位置（ステージで設定し直す）
+const START_BASE = new THREE.Vector3(0, 0, 9); // 発射位置が動くステージの基準位置
+let startMove = null;                          // 発射位置の往復 {axis,amp,speed,phase}（なければnull）
+const CHECK_BASE = new THREE.Vector3();        // 動く中間地点の基準位置
+let checkpointMove = null;                     // 中間地点の往復 {axis,amp,speed,phase}（なければnull）
+let cameraMode = "overview";                   // カメラ: "overview"=全体、"tps"=ロケット後方視点
 
 // --- 照準ライン ---------------------------------------------
 const aimLine = new THREE.Line(
@@ -233,15 +238,18 @@ const STAGES = [
     ],
   },
   {
-    // チェックポイント（上下に回転）を通ってからゴールへ。動く惑星2つ。
+    // チェックポイント（上下に回転しつつ左右に往復）を通ってからゴールへ。
+    // 中間地点はスタート→ゴールの一直線上(x=0付近)を左右に横切るので、
+    // タイミングを合わせれば必ず通れる。動く惑星は左右に避けて配置。
     name: "ステージ7：チェックポイントの試練（3D）",
     threeD: true,
-    start:      { x: 0,  y: 0, z: 9 },
-    checkpoint: { x: -6, y: 5, z: -16 },  // 先にここを通る（上下に回転中）
-    goal:       { x: 6,  y: 9, z: -36 },  // 反対側の高いゴール
+    start:          { x: 0, y: 0, z: 9 },
+    checkpoint:     { x: 0, y: 4, z: -14 },            // 一直線上の基準位置
+    checkpointMove: { axis: "x", amp: 7, speed: 1.1 }, // 左右に往復して一直線を横切る
+    goal:           { x: 0, y: 8, z: -34 },            // 正面やや上のゴール
     planets: [
-      { x: 0,  y: 0, z: -6,  r: 1.5, gm: 140, move: { axis: "x", amp: 4, speed: 0.7, phase: 0 } },
-      { x: -2, y: 4, z: -26, r: 1.5, gm: 140, move: { axis: "y", amp: 3, speed: 0.8, phase: 1 } },
+      { x: -5, y: 1, z: -6,  r: 1.5, gm: 140, move: { axis: "x", amp: 3, speed: 0.7, phase: 0 } },
+      { x: 5,  y: 5, z: -24, r: 1.5, gm: 140, move: { axis: "y", amp: 3, speed: 0.8, phase: 1 } },
     ],
   },
   {
@@ -277,6 +285,17 @@ const STAGES = [
       { x: -5, y: 0, z: -4,  r: 1.5, gm: 140, move: { axis: "x", amp: 4, speed: 0.7, phase: 0 } },
       { x: 5,  y: 3, z: -15, r: 1.5, gm: 140, move: { axis: "y", amp: 3, speed: 0.9, phase: 1 } },
       { x: 0,  y: 0, z: -23, r: 1.5, gm: 140, move: { axis: "x", amp: 5, speed: 0.6, phase: 2 } },
+    ],
+  },
+  {
+    // 発射台（スタート地点）が左右に往復する。タイミングを計って発射！
+    // 惑星配置はステージ1系から流用（横の惑星で軌道を曲げる）。
+    name: "ステージ11：動く発射台",
+    start:     { x: 0, z: 9 },
+    startMove: { axis: "x", amp: 5, speed: 1.0 }, // 左右に往復
+    goal:      { x: 0, z: -24 },
+    planets: [
+      { x: 4, z: -10, r: 1.6, gm: 150, move: null },
     ],
   },
 ];
@@ -359,12 +378,35 @@ let planets = [];
 
 // ステージ全体が画面に収まるようカメラを自動調整
 function frameStage(stage) {
+  // 発射位置が動くステージは、左右（など）の端も画面に収める
+  const sm = stage.startMove;
+  const startPts = sm
+    ? [
+        new THREE.Vector3(stage.start.x + (sm.axis === "y" ? 0 : sm.axis === "z" ? 0 : sm.amp),
+                          (stage.start.y || 0) + (sm.axis === "y" ? sm.amp : 0),
+                          stage.start.z + (sm.axis === "z" ? sm.amp : 0)),
+        new THREE.Vector3(stage.start.x - (sm.axis === "y" ? 0 : sm.axis === "z" ? 0 : sm.amp),
+                          (stage.start.y || 0) - (sm.axis === "y" ? sm.amp : 0),
+                          stage.start.z - (sm.axis === "z" ? sm.amp : 0)),
+      ]
+    : [new THREE.Vector3(stage.start.x, stage.start.y || 0, stage.start.z)];
   const pts = [
-    new THREE.Vector3(stage.start.x, stage.start.y || 0, stage.start.z),
+    ...startPts,
     new THREE.Vector3(stage.goal.x, stage.goal.y || 0, stage.goal.z),
     ...stage.planets.map((p) => new THREE.Vector3(p.x, p.y || 0, p.z)),
     ...(stage.checkpoint
-      ? [new THREE.Vector3(stage.checkpoint.x, stage.checkpoint.y || 0, stage.checkpoint.z)]
+      ? (stage.checkpointMove
+          ? [ // 往復する中間地点は両端も収める
+              new THREE.Vector3(
+                stage.checkpoint.x + (stage.checkpointMove.axis === "y" || stage.checkpointMove.axis === "z" ? 0 : stage.checkpointMove.amp),
+                (stage.checkpoint.y || 0) + (stage.checkpointMove.axis === "y" ? stage.checkpointMove.amp : 0),
+                stage.checkpoint.z + (stage.checkpointMove.axis === "z" ? stage.checkpointMove.amp : 0)),
+              new THREE.Vector3(
+                stage.checkpoint.x - (stage.checkpointMove.axis === "y" || stage.checkpointMove.axis === "z" ? 0 : stage.checkpointMove.amp),
+                (stage.checkpoint.y || 0) - (stage.checkpointMove.axis === "y" ? stage.checkpointMove.amp : 0),
+                stage.checkpoint.z - (stage.checkpointMove.axis === "z" ? stage.checkpointMove.amp : 0)),
+            ]
+          : [new THREE.Vector3(stage.checkpoint.x, stage.checkpoint.y || 0, stage.checkpoint.z)])
       : []),
   ];
   const box = new THREE.Box3().setFromPoints(pts);
@@ -408,6 +450,8 @@ function loadStage(index) {
 
   goal.position.set(stage.goal.x, stage.goal.y || 0, stage.goal.z);
   START_POS.set(stage.start.x, stage.start.y || 0, stage.start.z);
+  START_BASE.copy(START_POS);          // 動く発射位置の基準
+  startMove = stage.startMove || null; // 発射位置が左右などに動くか
   // ゴールの高さを示す地面への縦線
   goalDrop.geometry.setFromPoints([
     goal.position.clone(),
@@ -419,6 +463,8 @@ function loadStage(index) {
   hasCheckpoint = !!stage.checkpoint;
   if (hasCheckpoint) {
     checkpoint.position.set(stage.checkpoint.x, stage.checkpoint.y || 0, stage.checkpoint.z);
+    CHECK_BASE.copy(checkpoint.position);          // 動く中間地点の基準
+    checkpointMove = stage.checkpointMove || null; // 中間地点が左右などに動くか
     checkpoint.rotation.set(0, 0, 0);
     checkpoint.visible = true;
     checkpointDrop.geometry.setFromPoints([
@@ -429,10 +475,12 @@ function loadStage(index) {
   } else {
     checkpoint.visible = false;
     checkpointDrop.visible = false;
+    checkpointMove = null;
   }
   frameStage(stage);
 
   currentStage = index;
+  stageNum.textContent = "ステージ " + (index + 1); // 右上の番号表示
   resetToSetup();
 }
 
@@ -455,6 +503,8 @@ const flightUi = document.getElementById("flightUi");
 const resultUi = document.getElementById("resultUi");
 const resultEl = document.getElementById("result");
 const stageBar = document.getElementById("stageBar");
+const stageNum = document.getElementById("stageNum");
+const rideBtn = document.getElementById("rideBtn");
 const aimCtrl = document.getElementById("aimCtrl");
 const angleReadout = document.getElementById("angleReadout");
 const pitchRow = document.getElementById("pitchRow");
@@ -510,6 +560,10 @@ function resetToSetup() {
   aimLine.visible = true;
   aimCtrl.classList.remove("hidden");
   pitchRow.classList.toggle("hidden", !is3D); // 上下角は3Dステージだけ
+  // カメラを全体表示に戻す（乗車＝TPSから戻ってきたときのため）
+  cameraMode = "overview";
+  rideBtn.textContent = "乗車する";
+  frameStage(STAGES[currentStage]);
   buildStageBar();
   updateAim();
   updateAimCtrlPos();
@@ -517,6 +571,7 @@ function resetToSetup() {
 
 // 結果（クリア or 失敗）になったら下のボタンを出す
 function showResultUi(won) {
+  cameraMode = "overview"; frameStage(STAGES[currentStage]); // TPSから全体表示へ戻す
   setupUi.classList.add("hidden");
   stageBar.classList.add("hidden");
   flightUi.classList.add("hidden");
@@ -530,6 +585,7 @@ function showResultUi(won) {
 
 // 途中のゴール（まだ規定回数に達していない）：つづけて発射だけ出す
 function showRoundClear() {
+  cameraMode = "overview"; frameStage(STAGES[currentStage]); // TPSから全体表示へ戻す
   setupUi.classList.add("hidden");
   stageBar.classList.add("hidden");
   flightUi.classList.add("hidden");
@@ -574,6 +630,18 @@ document.getElementById("cutBtn").addEventListener("click", () => {
   flame.visible = false;
 });
 
+// 乗車する／おりる：ロケット後方からのTPS視点と、全体表示を切り替える
+rideBtn.addEventListener("click", () => {
+  if (cameraMode === "tps") {
+    cameraMode = "overview";
+    rideBtn.textContent = "乗車する";
+    frameStage(STAGES[currentStage]); // 全体表示へ戻す
+  } else {
+    cameraMode = "tps";
+    rideBtn.textContent = "おりる";
+  }
+});
+
 document.getElementById("resetBtn").addEventListener("click", resetToSetup);
 retryBtn.addEventListener("click", resetToSetup);
 contBtn.addEventListener("click", resetToSetup); // つづけて発射（同じステージの次のラウンド）
@@ -603,7 +671,21 @@ function animate() {
   // 演出
   goal.rotation.z += 0.01;
   stars.rotation.y += 0.0003;
-  if (checkpoint.visible) checkpoint.rotation.x += 0.03; // チェックポイントは上下方向に回転
+  if (checkpoint.visible) {
+    checkpoint.rotation.x += 0.03; // チェックポイントは上下方向に回転
+    // 中間地点が往復するステージ：左右などに動かし、ゴールへの一直線上を横切らせる
+    if (checkpointMove) {
+      const off = checkpointMove.amp * Math.sin(t * checkpointMove.speed + (checkpointMove.phase || 0));
+      if (checkpointMove.axis === "y") checkpoint.position.y = CHECK_BASE.y + off;
+      else if (checkpointMove.axis === "z") checkpoint.position.z = CHECK_BASE.z + off;
+      else checkpoint.position.x = CHECK_BASE.x + off;
+      // 高さを示す縦線も追従
+      checkpointDrop.geometry.setFromPoints([
+        checkpoint.position.clone(),
+        new THREE.Vector3(checkpoint.position.x, 0, checkpoint.position.z),
+      ]);
+    }
+  }
 
   // UFOは前回ルート上のアンカーの周りを飛び回る
   for (const u of ufos) {
@@ -616,8 +698,19 @@ function animate() {
     u.mesh.rotation.y += 0.06;
   }
 
-  // 発射前は ‹ › ボタンをロケットの位置に合わせ続ける
-  if (state === "setup") updateAimCtrlPos();
+  // 発射前：発射位置が動くステージはロケット(＝発射位置)を往復させ、
+  //         ‹ › ボタンと照準の線もロケットに合わせ続ける
+  if (state === "setup") {
+    if (startMove) {
+      const off = startMove.amp * Math.sin(t * startMove.speed + (startMove.phase || 0));
+      if (startMove.axis === "y") START_POS.y = START_BASE.y + off;
+      else if (startMove.axis === "z") START_POS.z = START_BASE.z + off;
+      else START_POS.x = START_BASE.x + off;
+      rocket.position.copy(START_POS);
+      updateAim(); // 向きと緑の線をロケットに追従
+    }
+    updateAimCtrlPos();
+  }
 
   if (state === "flight") {
     // (1) エンジン噴射（燃料なし。切り離すまで噴射し続ける）
@@ -638,6 +731,10 @@ function animate() {
 
     // (3) 位置を更新
     rocket.position.addScaledVector(velocity, dt);
+    // 機首を実際の進行方向へ向ける（乗車＝TPS視点でも自然に見える）
+    if (velocity.lengthSq() > 0.01) {
+      rocket.quaternion.setFromUnitVectors(FORWARD, velocity.clone().normalize());
+    }
 
     // (4) 軌跡を描く
     pushTrail(rocket.position);
@@ -705,6 +802,16 @@ function animate() {
     resultEl.textContent = "😵 見失った…"; resultEl.style.color = "#9fb0d8"; resultEl.classList.remove("hidden");
   } else {
     resultEl.classList.add("hidden");
+  }
+
+  // 乗車中(TPS)：飛行中はロケットの少し後ろ・上からカメラが追う
+  if (cameraMode === "tps" && state === "flight") {
+    const fwd = velocity.lengthSq() > 0.01 ? velocity.clone().normalize() : launchDir.clone();
+    const desired = rocket.position.clone()
+      .addScaledVector(fwd, -6)                 // ロケットの後ろ
+      .add(new THREE.Vector3(0, 2.2, 0));       // 少し上
+    camera.position.lerp(desired, 0.15);        // なめらかに追従
+    camera.lookAt(rocket.position.clone().addScaledVector(fwd, 5)); // 進行方向の先を見る
   }
 
   renderer.render(scene, camera);
