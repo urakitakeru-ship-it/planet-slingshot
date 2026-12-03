@@ -14,26 +14,13 @@
 
     /* 画面の上に重ねる操作パネル（3Dの上に乗るので position: fixed） */
     #ui {
-      position: fixed; top: 12px; left: 12px; z-index: 10;
+      position: fixed; top: 12px; left: 12px;
       width: 220px; max-width: calc(100vw - 32px); padding: 14px 16px;
       background: rgba(10, 16, 32, 0.82);
       border: 1px solid #2a3350; border-radius: 10px;
       color: #e6ecff; font-family: system-ui, sans-serif; font-size: 14px;
       user-select: none;
-      transition: transform 0.25s ease, opacity 0.25s ease; /* スッと動かす */
     }
-    /* 引っ込んだ状態：左の画面外へスライド */
-    #ui.collapsed { transform: translateX(calc(-100% - 20px)); opacity: 0; pointer-events: none; }
-
-    /* 戻すための「>」ボタン（引っ込んでいる時だけ表示） */
-    #panelToggle {
-      position: fixed; top: 12px; left: 12px; z-index: 11;
-      width: 44px; height: 44px; display: none;
-      border: 1px solid #2a3350; border-radius: 10px;
-      background: rgba(10, 16, 32, 0.82); color: #8fe9ff;
-      font-size: 22px; font-weight: 800; line-height: 1; cursor: pointer;
-    }
-    #panelToggle.show { display: block; }
     #ui h1 { font-size: 15px; margin: 0 0 10px; color: #8fe9ff; }
     #ui label { display: block; margin: 10px 0 4px; }
     #ui input[type="range"] { width: 100%; }
@@ -111,9 +98,6 @@
 
   <!-- 成功/失敗を画面中央に大きく表示する場所（最初は隠す） -->
   <div id="result" class="hidden"></div>
-
-  <!-- パネルを戻すためのボタン（引っ込んでいる時だけ出る） -->
-  <button id="panelToggle" aria-label="パネルを開く">&gt;</button>
 
   <!--
     main.js を「毎回最新」で読み込む工夫。
