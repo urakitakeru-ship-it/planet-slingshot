@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>惑星スリングショット</title>
+  <style>
+    html, body {
+      margin: 0; height: 100%; overflow: hidden; background: #05070f;
+      touch-action: none;                       /* スマホで画面がスクロール/拡大するのを防ぐ */
+      -webkit-tap-highlight-color: transparent;  /* タップ時の青いハイライトを消す */
+    }
+    canvas { display: block; touch-action: none; }
+
+    /* 画面の上に重ねる操作パネル（3Dの上に乗るので position: fixed） */
+    #ui {
+      position: fixed; top: 12px; left: 12px;
+      width: 220px; max-width: calc(100vw - 32px); padding: 14px 16px;
+      background: rgba(10, 16, 32, 0.82);
+      border: 1px solid #2a3350; border-radius: 10px;
+      color: #e6ecff; font-family: system-ui, sans-serif; font-size: 14px;
+      user-select: none;
+    }
+    #ui h1 { font-size: 15px; margin: 0 0 10px; color: #8fe9ff; }
+    #ui label { display: block; margin: 10px 0 4px; }
+    #ui input[type="range"] { width: 100%; }
+    #ui .val { color: #8fe9ff; font-weight: bold; }
+    #ui button {
+      width: 100%; margin-top: 12px; padding: 9px;
+      border: 0; border-radius: 8px; cursor: pointer;
+      font-size: 14px; font-weight: bold; color: #04121f;
+    }
+    #launchBtn { background: #41e0a0; }
+    #cutBtn    { background: #ffcc55; }
+    #resetBtn  { background: #6a7bbd; color: #fff; }
+    .hidden { display: none; }
+
+    /* ステージ切り替え */
+    #stageBar { display: flex; gap: 8px; margin-bottom: 6px; }
+    #stageBar button {
+      flex: 1; margin-top: 0; padding: 7px 0;
+      background: #2a3350; color: #cfe0ff; font-size: 13px;
+    }
+    #stageBar button.active { background: #8fe9ff; color: #04121f; }
+    #stageName { font-size: 12px; color: #8fe9ff; margin-bottom: 8px; }
+    #status { margin-top: 12px; font-size: 13px; line-height: 1.6; color: #b9c4e6; }
+
+    /* 画面中央に大きく出す結果表示（成功/失敗） */
+    #result {
+      position: fixed; top: 42%; left: 50%; transform: translate(-50%, -50%);
+      font-family: system-ui, sans-serif; font-weight: 800; font-size: 40px;
+      text-align: center; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+      pointer-events: none;  /* クリックやタップの邪魔をしない */
+    }
+  </style>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- 操作パネル -->
+  <div id="ui">
+    <h1>🚀 発射セットアップ</h1>
+
+    <!-- ステージ切り替え -->
+    <div id="stageBar">
+      <button class="stageBtn" data-stage="0">ステージ1</button>
+      <button class="stageBtn" data-stage="1">ステージ2</button>
+    </div>
+    <div id="stageName"></div>
+
+    <!-- 発射前に設定する項目 -->
+    <div id="setupUi">
+      <label>発射角度：<span class="val" id="angleVal">0</span>°</label>
+      <input type="range" id="angle" min="-80" max="80" value="0" step="1" />
+
+      <label>燃料：<span class="val" id="fuelVal">60</span></label>
+      <input type="range" id="fuel" min="20" max="100" value="60" step="1" />
+
+      <button id="launchBtn">発射！</button>
+    </div>
+
+    <!-- 発射後に出る操作（最初は隠す） -->
+    <div id="flightUi" class="hidden">
+      <button id="cutBtn">エンジン切り離し</button>
+      <button id="resetBtn">やり直し</button>
+    </div>
+
+    <div id="status"></div>
+  </div>
+
+  <!-- 成功/失敗を画面中央に大きく表示する場所（最初は隠す） -->
+  <div id="result" class="hidden"></div>
+
+  <!--
+    main.js を「毎回最新」で読み込む工夫。
+    末尾に ?v=時刻 を付けると、ブラウザは別ファイル扱いにしてキャッシュを使わない。
+    開発中はこれで「変更したのに反映されない」を防げる。
+  -->
+  <script type="module">
+    import("./main.js?v=" + Date.now());
+  </script>
+</body>
+</html>
