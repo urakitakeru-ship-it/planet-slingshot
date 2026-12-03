@@ -52,6 +52,14 @@ const goal = new THREE.Mesh(
 );
 scene.add(goal);
 
+// ゴールの高さを示す地面への縦線（3Dステージだけ表示）
+const goalDrop = new THREE.Line(
+  new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0x4fa37a, transparent: true, opacity: 0.6 })
+);
+goalDrop.visible = false;
+scene.add(goalDrop);
+
 // --- ロケット -----------------------------------------------
 const rocket = new THREE.Group();
 const bodyGeo = new THREE.CylinderGeometry(0.3, 0.3, 1.0, 16);
@@ -109,19 +117,28 @@ let launchDir = new THREE.Vector3(0, 0, -1);
 let burning = false;
 let aimLen = 7; // 照準線の長さ（ステージの大きさに合わせて変える）
 
-let currentAngle = 0;        // 発射角度（度）
+let currentAngle = 0;        // 左右角（度）
+let currentPitch = 0;        // 上下角＝仰角（度）。3Dステージだけ使う
+let is3D = false;            // 今のステージが3Dか
 const ANGLE_STEP = 5;        // ‹ › を1回押すと動く角度
 const ANGLE_MAX = 80;        // 左右に振れる最大角度
+const PITCH_STEP = 5;        // ▼ ▲ を1回押すと動く角度
+const PITCH_MIN = -20;       // 下向きの限界
+const PITCH_MAX = 85;        // 上向きの限界
 
 const THRUST = 3.0;    // 加速の強さ（燃料はなし。切り離すまで噴射）
 const MIN_R = 1.5;     // 引力を頭打ちにする最小距離（無限大防止）
 const GOAL_R = 2.5;    // ゴールとみなす距離
 const LOST_R = 70;     // 原点からこれ以上離れたら場外（失敗）
 
-// 角度(度) → 進む方向ベクトル。0度=奥(-Z)、+で右(+X)、-で左(-X)
-function angleToDir(deg) {
-  const r = (deg * Math.PI) / 180;
-  return new THREE.Vector3(Math.sin(r), 0, -Math.cos(r));
+// 左右角＋上下角 → 進む方向ベクトル（長さ1）
+// 左右: 0=奥(-Z)、+で右(+X)。上下: 0=水平、+で上(+Y)
+const FORWARD = new THREE.Vector3(0, 0, -1);
+function aimDir() {
+  const ay = (currentAngle * Math.PI) / 180;
+  const ap = (currentPitch * Math.PI) / 180;
+  const cp = Math.cos(ap);
+  return new THREE.Vector3(Math.sin(ay) * cp, Math.sin(ap), -Math.cos(ay) * cp);
 }
 
 // =============================================================
@@ -153,6 +170,17 @@ const STAGES = [
     planets: [
       { x: -5, z: -7,  r: 1.6, gm: 150, move: null }, // 左にずらした惑星
       { x: 5,  z: -25, r: 1.6, gm: 150, move: null }, // 右にずらした惑星
+    ],
+  },
+  {
+    // ここから3D。上下角(仰角)も使って、斜め上のゴールを狙う。
+    // 正面の惑星を上に越えていく感じ。y が高さ。
+    name: "ステージ4：斜め上のゴール（3D）",
+    threeD: true,
+    start: { x: 0, y: 0,  z: 9 },
+    goal:  { x: 0, y: 10, z: -16 },
+    planets: [
+      { x: 0, y: 0, z: -3, r: 1.7, gm: 150, move: null },
     ],
   },
 ];
@@ -189,20 +217,26 @@ let planets = [];
 // ステージ全体が画面に収まるようカメラを自動調整
 function frameStage(stage) {
   const pts = [
-    new THREE.Vector3(stage.start.x, 0, stage.start.z),
-    new THREE.Vector3(stage.goal.x, 0, stage.goal.z),
-    ...stage.planets.map((p) => new THREE.Vector3(p.x, 0, p.z)),
+    new THREE.Vector3(stage.start.x, stage.start.y || 0, stage.start.z),
+    new THREE.Vector3(stage.goal.x, stage.goal.y || 0, stage.goal.z),
+    ...stage.planets.map((p) => new THREE.Vector3(p.x, p.y || 0, p.z)),
   ];
   const box = new THREE.Box3().setFromPoints(pts);
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
-  const span = Math.max(size.x, size.z) + 10;
-  // やや上から見下ろす。手前(スタート側)に下の余白ができるよう、
-  // 注視点を少し手前に寄せてロケットが画面の下すぎない位置に来るようにする。
-  camera.position.set(center.x, center.y + span * 0.82, center.z + span * 0.72);
-  const target = center.clone();
-  target.z += span * 0.12; // 注視点を少し手前(スタート寄り)へ → スタートが上に上がる
-  camera.lookAt(target);
+  const span = Math.max(size.x, size.y, size.z) + 10;
+  if (is3D) {
+    // 3D：高さ(上下角)が見えるよう、やや低い横目線で全体を見る
+    camera.position.set(center.x, center.y + span * 0.42, center.z + span * 1.02);
+    camera.lookAt(center);
+  } else {
+    // 2D：やや上から見下ろす。手前(スタート側)に下の余白ができるよう、
+    // 注視点を少し手前に寄せてロケットが画面の下すぎない位置に来るようにする。
+    camera.position.set(center.x, center.y + span * 0.82, center.z + span * 0.72);
+    const target = center.clone();
+    target.z += span * 0.12; // 注視点を少し手前(スタート寄り)へ → スタートが上に上がる
+    camera.lookAt(target);
+  }
   aimLen = Math.max(7, span * 0.22);
 }
 
@@ -211,15 +245,23 @@ function loadStage(index) {
   planets = [];
 
   const stage = STAGES[index];
+  is3D = !!stage.threeD;
   for (const def of stage.planets) {
     const group = makePlanet(def.r);
-    group.position.set(def.x, 0, def.z);
+    group.position.set(def.x, def.y || 0, def.z);
     scene.add(group);
-    planets.push({ group, gm: def.gm, r: def.r, baseX: def.x, baseZ: def.z, move: def.move });
+    planets.push({ group, gm: def.gm, r: def.r, move: def.move,
+                   baseX: def.x, baseY: def.y || 0, baseZ: def.z });
   }
 
-  goal.position.set(stage.goal.x, 0, stage.goal.z);
-  START_POS.set(stage.start.x, 0, stage.start.z);
+  goal.position.set(stage.goal.x, stage.goal.y || 0, stage.goal.z);
+  START_POS.set(stage.start.x, stage.start.y || 0, stage.start.z);
+  // ゴールの高さを示す地面への縦線
+  goalDrop.geometry.setFromPoints([
+    goal.position.clone(),
+    new THREE.Vector3(goal.position.x, 0, goal.position.z),
+  ]);
+  goalDrop.visible = is3D && goal.position.y > 0.1;
   frameStage(stage);
 
   currentStage = index;
@@ -236,6 +278,8 @@ const resultEl = document.getElementById("result");
 const stageBar = document.getElementById("stageBar");
 const aimCtrl = document.getElementById("aimCtrl");
 const angleReadout = document.getElementById("angleReadout");
+const pitchRow = document.getElementById("pitchRow");
+const pitchReadout = document.getElementById("pitchReadout");
 const nextBtn = document.getElementById("nextBtn");
 
 // 解放済みステージの切り替えボタンを作り直す（2つ以上解放されたら表示）
@@ -255,11 +299,12 @@ function buildStageBar() {
 
 // 照準（ロケットの向きと緑の線）を今の角度に合わせる
 function updateAim() {
-  rocket.rotation.y = -(currentAngle * Math.PI) / 180;
-  const dir = angleToDir(currentAngle);
+  const dir = aimDir();
+  rocket.quaternion.setFromUnitVectors(FORWARD, dir); // 機首(-Z)を進行方向へ
   const end = rocket.position.clone().addScaledVector(dir, aimLen);
   aimLine.geometry.setFromPoints([rocket.position.clone(), end]);
   angleReadout.textContent = currentAngle + "°";
+  pitchReadout.textContent = currentPitch + "°";
 }
 
 // ‹ › ボタンを、画面上のロケットの位置に合わせて動かす
@@ -278,6 +323,7 @@ function resetToSetup() {
   burning = false;
   flame.visible = false;
   rocket.visible = true;
+  if (!is3D) currentPitch = 0; // 2Dステージは必ず水平（上下角なし）
   clearTrail();
   setupUi.classList.remove("hidden");
   flightUi.classList.add("hidden");
@@ -285,6 +331,7 @@ function resetToSetup() {
   resultEl.classList.add("hidden");
   aimLine.visible = true;
   aimCtrl.classList.remove("hidden");
+  pitchRow.classList.toggle("hidden", !is3D); // 上下角は3Dステージだけ
   buildStageBar();
   updateAim();
   updateAimCtrlPos();
@@ -310,9 +357,17 @@ document.getElementById("rightBtn").addEventListener("click", () => {
   currentAngle = Math.min(ANGLE_MAX, currentAngle + ANGLE_STEP);
   updateAim();
 });
+document.getElementById("upBtn").addEventListener("click", () => {
+  currentPitch = Math.min(PITCH_MAX, currentPitch + PITCH_STEP);
+  updateAim();
+});
+document.getElementById("downBtn").addEventListener("click", () => {
+  currentPitch = Math.max(PITCH_MIN, currentPitch - PITCH_STEP);
+  updateAim();
+});
 
 document.getElementById("launchBtn").addEventListener("click", () => {
-  launchDir = angleToDir(currentAngle);
+  launchDir = aimDir();
   burning = true;
   state = "flight";
   setupUi.classList.add("hidden");

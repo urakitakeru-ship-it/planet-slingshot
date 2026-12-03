@@ -45,25 +45,28 @@
     }
     #stageBar button.active { background: #8fe9ff; color: #04121f; }
 
-    /* ロケットの位置に重ねる角度調整（‹ 角度 ›） */
+    /* ロケットの位置に重ねる角度調整（左右 ‹ › ／ 上下 ▼ ▲） */
     #aimCtrl {
       position: fixed; transform: translate(-50%, -50%);
-      z-index: 10; display: flex; align-items: center; gap: 10px;
+      z-index: 10; display: flex; flex-direction: column; align-items: center; gap: 8px;
       pointer-events: none;                 /* 枠自体は透過。子のボタンだけ押せる */
     }
+    .ctrlRow { display: flex; align-items: center; gap: 10px; }
     #aimCtrl .arrow {
       pointer-events: auto;
       width: 50px; height: 50px; border-radius: 50%;
       border: 1px solid #2a3350; background: rgba(10, 16, 32, 0.85);
-      color: #8fe9ff; font-size: 28px; font-weight: 800; line-height: 1;
+      color: #8fe9ff; font-size: 26px; font-weight: 800; line-height: 1;
       cursor: pointer; display: flex; align-items: center; justify-content: center;
     }
-    #angleReadout {
+    .ctrlReadout {
       pointer-events: none; color: #8fe9ff;
       font-family: system-ui, sans-serif; font-weight: 800; font-size: 15px;
       background: rgba(10, 16, 32, 0.7); padding: 4px 8px; border-radius: 8px;
       min-width: 46px; text-align: center;
     }
+    /* 上下角の行は小さめに（補助的なので） */
+    #pitchRow .arrow { width: 44px; height: 44px; font-size: 20px; }
 
     /* 画面中央に大きく出す結果表示（成功/失敗） */
     #result {
@@ -108,9 +111,18 @@
 
   <!-- ロケットの位置に重なる角度調整。発射前だけ表示（位置は main.js が毎フレーム合わせる） -->
   <div id="aimCtrl" class="hidden">
-    <button id="leftBtn" class="arrow" aria-label="左へ向ける">‹</button>
-    <span id="angleReadout">0°</span>
-    <button id="rightBtn" class="arrow" aria-label="右へ向ける">›</button>
+    <!-- 左右（全ステージ） -->
+    <div id="yawRow" class="ctrlRow">
+      <button id="leftBtn" class="arrow" aria-label="左へ向ける">‹</button>
+      <span id="angleReadout" class="ctrlReadout">0°</span>
+      <button id="rightBtn" class="arrow" aria-label="右へ向ける">›</button>
+    </div>
+    <!-- 上下（3Dステージだけ表示） -->
+    <div id="pitchRow" class="ctrlRow hidden">
+      <button id="downBtn" class="arrow" aria-label="下へ向ける">▼</button>
+      <span id="pitchReadout" class="ctrlReadout">0°</span>
+      <button id="upBtn" class="arrow" aria-label="上へ向ける">▲</button>
+    </div>
   </div>
 
   <!-- 成功/失敗を画面中央に大きく表示する場所（最初は隠す） -->
