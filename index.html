@@ -7,54 +7,70 @@
   <style>
     html, body {
       margin: 0; height: 100%; overflow: hidden; background: #05070f;
-      touch-action: none;                       /* スマホで画面がスクロール/拡大するのを防ぐ */
+      touch-action: none;                        /* スマホで画面がスクロール/拡大するのを防ぐ */
       -webkit-tap-highlight-color: transparent;  /* タップ時の青いハイライトを消す */
     }
     canvas { display: block; touch-action: none; }
 
-    /* 画面の上に重ねる操作パネル（3Dの上に乗るので position: fixed） */
+    /* 画面の下中央に置く操作パネル（発射だけ等。ゴールに被らないよう下に配置） */
     #ui {
-      position: fixed; top: 12px; left: 12px;
-      width: 220px; max-width: calc(100vw - 32px); padding: 14px 16px;
-      background: rgba(10, 16, 32, 0.82);
-      border: 1px solid #2a3350; border-radius: 10px;
-      color: #e6ecff; font-family: system-ui, sans-serif; font-size: 14px;
-      user-select: none;
+      position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+      z-index: 10; display: flex; flex-direction: column; gap: 8px;
+      align-items: center; font-family: system-ui, sans-serif; user-select: none;
     }
-    #ui h1 { font-size: 15px; margin: 0 0 10px; color: #8fe9ff; }
-    #ui label { display: block; margin: 10px 0 4px; }
-    #ui input[type="range"] { width: 100%; }
-    #ui .val { color: #8fe9ff; font-weight: bold; }
     #ui button {
-      width: 100%; margin-top: 12px; padding: 9px;
-      border: 0; border-radius: 8px; cursor: pointer;
-      font-size: 14px; font-weight: bold; color: #04121f;
+      padding: 12px 20px; border: 0; border-radius: 10px; cursor: pointer;
+      font-size: 15px; font-weight: bold; color: #04121f;
+      white-space: nowrap;                 /* 「切り離し」が折り返さないように */
     }
-    #launchBtn { background: #41e0a0; }
+    #launchBtn { background: #41e0a0; min-width: 170px; }
     #cutBtn    { background: #ffcc55; }
-    #resetBtn  { background: #6a7bbd; color: #fff; }
+    #nextBtn   { background: #41e0a0; }
+    #retryBtn, #resetBtn { background: #6a7bbd; color: #fff; }
     .hidden { display: none !important; }
 
-    /* 発射後の2ボタンを横1列に詰める */
-    #flightUi { display: flex; gap: 8px; }
-    #flightUi button { flex: 1; width: auto; margin-top: 0; font-size: 13px; padding: 10px 4px; }
+    /* 発射後・結果後の2ボタンを横1列に */
+    #flightUi, #resultUi { display: flex; gap: 8px; }
+    #flightUi button, #resultUi button { flex: 1; }
 
-    /* ステージ切り替え */
-    #stageBar { display: flex; gap: 8px; margin-bottom: 6px; }
+    /* 解放済みステージの切り替え（画面上部。2つ以上解放されたら出る） */
+    #stageBar {
+      position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+      z-index: 10; display: flex; gap: 6px; justify-content: center;
+    }
     #stageBar button {
-      flex: 1; margin-top: 0; padding: 7px 0;
-      background: #2a3350; color: #cfe0ff; font-size: 13px;
+      padding: 6px 14px; min-width: 0; border-radius: 8px; font-size: 13px;
+      background: rgba(42, 51, 80, 0.85); color: #cfe0ff; font-weight: bold;
+      white-space: nowrap;                 /* 「ステージ1」を1行に */
     }
     #stageBar button.active { background: #8fe9ff; color: #04121f; }
-    #stageName { font-size: 12px; color: #8fe9ff; margin-bottom: 8px; }
-    #status { margin-top: 12px; font-size: 13px; line-height: 1.6; color: #b9c4e6; }
+
+    /* ロケットの位置に重ねる角度調整（‹ 角度 ›） */
+    #aimCtrl {
+      position: fixed; transform: translate(-50%, -50%);
+      z-index: 10; display: flex; align-items: center; gap: 10px;
+      pointer-events: none;                 /* 枠自体は透過。子のボタンだけ押せる */
+    }
+    #aimCtrl .arrow {
+      pointer-events: auto;
+      width: 50px; height: 50px; border-radius: 50%;
+      border: 1px solid #2a3350; background: rgba(10, 16, 32, 0.85);
+      color: #8fe9ff; font-size: 28px; font-weight: 800; line-height: 1;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    #angleReadout {
+      pointer-events: none; color: #8fe9ff;
+      font-family: system-ui, sans-serif; font-weight: 800; font-size: 15px;
+      background: rgba(10, 16, 32, 0.7); padding: 4px 8px; border-radius: 8px;
+      min-width: 46px; text-align: center;
+    }
 
     /* 画面中央に大きく出す結果表示（成功/失敗） */
     #result {
-      position: fixed; top: 42%; left: 50%; transform: translate(-50%, -50%);
+      position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%);
       font-family: system-ui, sans-serif; font-weight: 800; font-size: 40px;
       text-align: center; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
-      pointer-events: none;  /* クリックやタップの邪魔をしない */
+      pointer-events: none;
     }
   </style>
 
@@ -67,33 +83,34 @@
   </script>
 </head>
 <body>
-  <!-- 操作パネル -->
+  <!-- 画面上部：解放済みステージの切り替え（2つ以上解放で表示） -->
+  <div id="stageBar" class="hidden"></div>
+
+  <!-- 下中央の操作パネル -->
   <div id="ui">
-    <h1>🚀 発射セットアップ</h1>
-
-    <!-- ステージ切り替え -->
-    <div id="stageBar">
-      <button class="stageBtn" data-stage="0">ステージ1</button>
-      <button class="stageBtn" data-stage="1">ステージ2</button>
-    </div>
-    <div id="stageName"></div>
-
-    <!-- 発射前に設定する項目 -->
+    <!-- 発射前：発射だけ -->
     <div id="setupUi">
-      <label>発射角度：<span class="val" id="angleVal">0</span>°</label>
-      <input type="range" id="angle" min="-80" max="80" value="0" step="1" />
-
-      <label>燃料：<span class="val" id="fuelVal">60</span></label>
-      <input type="range" id="fuel" min="20" max="100" value="60" step="1" />
-
       <button id="launchBtn">発射！</button>
     </div>
 
-    <!-- 発射後に出る操作（最初は隠す） -->
+    <!-- 発射後に出る操作 -->
     <div id="flightUi" class="hidden">
       <button id="cutBtn">切り離し</button>
       <button id="resetBtn">やり直し</button>
     </div>
+
+    <!-- 結果後に出る操作 -->
+    <div id="resultUi" class="hidden">
+      <button id="nextBtn" class="hidden">次のステージへ</button>
+      <button id="retryBtn">もう一度</button>
+    </div>
+  </div>
+
+  <!-- ロケットの位置に重なる角度調整。発射前だけ表示（位置は main.js が毎フレーム合わせる） -->
+  <div id="aimCtrl" class="hidden">
+    <button id="leftBtn" class="arrow" aria-label="左へ向ける">‹</button>
+    <span id="angleReadout">0°</span>
+    <button id="rightBtn" class="arrow" aria-label="右へ向ける">›</button>
   </div>
 
   <!-- 成功/失敗を画面中央に大きく表示する場所（最初は隠す） -->
@@ -102,7 +119,6 @@
   <!--
     main.js を「毎回最新」で読み込む工夫。
     末尾に ?v=時刻 を付けると、ブラウザは別ファイル扱いにしてキャッシュを使わない。
-    開発中はこれで「変更したのに反映されない」を防げる。
   -->
   <script type="module">
     import("./main.js?v=" + Date.now());

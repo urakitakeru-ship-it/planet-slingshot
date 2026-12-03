@@ -1,12 +1,12 @@
 // =============================================================
-// 惑星スリングショット（手順6まで）＋ ステージ機能
+// 惑星スリングショット
 // =============================================================
 // できること：
-//   ・発射前に「角度」と「燃料」を決める
-//   ・発射 → 燃料がある間だけ加速（エンジン噴射）
+//   ・発射前に「角度」をロケット横の ‹ › ボタンで決める
+//   ・発射 → エンジンは噴射しっぱなし。「切り離し」を押すと噴射を止める
 //   ・惑星の引力で軌道がカーブ（引力は複数の惑星からの合計）
 //   ・ゴールのリングに入れば成功／惑星に墜落・場外なら失敗
-//   ・ステージを切り替えられる（惑星の数や配置が変わる）
+//   ・ステージ2はステージ1をクリアすると解放される（記録は端末に保存）
 // -------------------------------------------------------------
 
 import * as THREE from "three";
@@ -104,14 +104,16 @@ function clearTrail() {
 // ゲームの状態
 // =============================================================
 let state = "setup";                       // setup / flight / goal / captured / lost
-let fuel = 60;
 const velocity = new THREE.Vector3();
 let launchDir = new THREE.Vector3(0, 0, -1);
 let burning = false;
 let aimLen = 7; // 照準線の長さ（ステージの大きさに合わせて変える）
 
-const THRUST = 3.0;    // 加速の強さ
-const BURN_RATE = 20;  // 1秒あたり減る燃料
+let currentAngle = 0;        // 発射角度（度）
+const ANGLE_STEP = 5;        // ‹ › を1回押すと動く角度
+const ANGLE_MAX = 80;        // 左右に振れる最大角度
+
+const THRUST = 3.0;    // 加速の強さ（燃料はなし。切り離すまで噴射）
 const MIN_R = 1.5;     // 引力を頭打ちにする最小距離（無限大防止）
 const GOAL_R = 2.5;    // ゴールとみなす距離
 const LOST_R = 70;     // 原点からこれ以上離れたら場外（失敗）
@@ -123,12 +125,8 @@ function angleToDir(deg) {
 }
 
 // =============================================================
-// 【NEW】ステージ定義
+// ステージ定義
 // =============================================================
-// planets の各惑星：
-//   x,z … 置く位置、 r … 半径、 gm … 引力の強さ、
-//   move … 動かし方（null で静止）。{axis:"x"|"z", amp:振れ幅, speed:速さ}
-// start … 発射位置、 goal … ゴール位置
 const STAGES = [
   {
     name: "ステージ1：動く惑星",
@@ -139,7 +137,6 @@ const STAGES = [
     ],
   },
   {
-    // 縦一列のコース。間隔はたっぷり（スタート→惑星→惑星→ゴール）
     name: "ステージ2：縦に惑星2つ",
     start: { x: 0, z: 9 },
     goal:  { x: 0, z: -60 },
@@ -150,6 +147,15 @@ const STAGES = [
   },
 ];
 let currentStage = 0;
+
+// --- ステージ解放の記録（localStorage に保存。0=ステージ1まで） ---
+const UNLOCK_KEY = "ps_unlocked";
+function getUnlocked() {
+  return Number(localStorage.getItem(UNLOCK_KEY) || "0");
+}
+function unlockStage(index) {
+  if (index > getUnlocked()) localStorage.setItem(UNLOCK_KEY, String(index));
+}
 
 // 惑星（オレンジの球＋輪）を1つ作って返す
 function makePlanet(r) {
@@ -168,11 +174,9 @@ function makePlanet(r) {
 }
 
 // 今のステージの惑星たち（loadStage で作り替える）
-// 各要素： { group, gm, r, baseX, baseZ, move }
 let planets = [];
 
-// 【NEW】ステージ全体（スタート・惑星・ゴール）が画面に収まるよう
-// カメラの位置を自動で合わせる。コースが長くても短くても映る。
+// ステージ全体が画面に収まるようカメラを自動調整
 function frameStage(stage) {
   const pts = [
     new THREE.Vector3(stage.start.x, 0, stage.start.z),
@@ -182,15 +186,17 @@ function frameStage(stage) {
   const box = new THREE.Box3().setFromPoints(pts);
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
-  const span = Math.max(size.x, size.z) + 10; // 余白を少し足す
-  // コースの中心を、斜め上・手前から見下ろす
-  camera.position.set(center.x, center.y + span * 0.55, center.z + span * 0.78);
-  camera.lookAt(center);
-  aimLen = Math.max(7, span * 0.22); // 照準線もコースの大きさに合わせる
+  const span = Math.max(size.x, size.z) + 10;
+  // やや上から見下ろす。手前(スタート側)に下の余白ができるよう、
+  // 注視点を少し手前に寄せてロケットが画面の下すぎない位置に来るようにする。
+  camera.position.set(center.x, center.y + span * 0.82, center.z + span * 0.72);
+  const target = center.clone();
+  target.z += span * 0.12; // 注視点を少し手前(スタート寄り)へ → スタートが上に上がる
+  camera.lookAt(target);
+  aimLen = Math.max(7, span * 0.22);
 }
 
 function loadStage(index) {
-  // 前のステージの惑星を画面から外す
   for (const p of planets) scene.remove(p.group);
   planets = [];
 
@@ -204,25 +210,55 @@ function loadStage(index) {
 
   goal.position.set(stage.goal.x, 0, stage.goal.z);
   START_POS.set(stage.start.x, 0, stage.start.z);
-  frameStage(stage); // カメラをこのステージに合わせる
+  frameStage(stage);
 
   currentStage = index;
-  stageNameEl.textContent = stage.name;
-  // ステージボタンの「選択中」表示を切り替え
-  stageBtns.forEach((b) => b.classList.toggle("active", Number(b.dataset.stage) === index));
-
   resetToSetup();
 }
 
 // =============================================================
-// セットアップ関連
+// 画面の操作パネルとつなぐ
 // =============================================================
+const setupUi = document.getElementById("setupUi");
+const flightUi = document.getElementById("flightUi");
+const resultUi = document.getElementById("resultUi");
+const resultEl = document.getElementById("result");
+const stageBar = document.getElementById("stageBar");
+const aimCtrl = document.getElementById("aimCtrl");
+const angleReadout = document.getElementById("angleReadout");
+const nextBtn = document.getElementById("nextBtn");
+
+// 解放済みステージの切り替えボタンを作り直す（2つ以上解放されたら表示）
+function buildStageBar() {
+  const unlocked = getUnlocked();
+  stageBar.innerHTML = "";
+  if (unlocked < 1) { stageBar.classList.add("hidden"); return; }
+  stageBar.classList.remove("hidden");
+  for (let i = 0; i <= unlocked && i < STAGES.length; i++) {
+    const b = document.createElement("button");
+    b.textContent = "ステージ" + (i + 1);
+    b.classList.toggle("active", i === currentStage);
+    b.addEventListener("click", () => loadStage(i));
+    stageBar.appendChild(b);
+  }
+}
+
+// 照準（ロケットの向きと緑の線）を今の角度に合わせる
 function updateAim() {
-  const deg = Number(angleEl.value);
-  rocket.rotation.y = -(deg * Math.PI) / 180;
-  const dir = angleToDir(deg);
+  rocket.rotation.y = -(currentAngle * Math.PI) / 180;
+  const dir = angleToDir(currentAngle);
   const end = rocket.position.clone().addScaledVector(dir, aimLen);
   aimLine.geometry.setFromPoints([rocket.position.clone(), end]);
+  angleReadout.textContent = currentAngle + "°";
+}
+
+// ‹ › ボタンを、画面上のロケットの位置に合わせて動かす
+function updateAimCtrlPos() {
+  const v = rocket.position.clone().project(camera); // 3D→画面のNDC(-1〜1)
+  const x = (v.x * 0.5 + 0.5) * innerWidth;
+  const y = (-v.y * 0.5 + 0.5) * innerHeight + 48;   // ロケットの少し下に置く
+  aimCtrl.style.left = x + "px";
+  aimCtrl.style.top = y + "px";
 }
 
 function resetToSetup() {
@@ -232,38 +268,48 @@ function resetToSetup() {
   burning = false;
   flame.visible = false;
   rocket.visible = true;
-  fuel = Number(fuelEl.value);
   clearTrail();
   setupUi.classList.remove("hidden");
   flightUi.classList.add("hidden");
+  resultUi.classList.add("hidden");
   resultEl.classList.add("hidden");
   aimLine.visible = true;
+  aimCtrl.classList.remove("hidden");
+  buildStageBar();
   updateAim();
+  updateAimCtrlPos();
 }
 
-// =============================================================
-// 画面の操作パネルとつなぐ
-// =============================================================
-const angleEl = document.getElementById("angle");
-const fuelEl = document.getElementById("fuel");
-const angleVal = document.getElementById("angleVal");
-const fuelVal = document.getElementById("fuelVal");
-const setupUi = document.getElementById("setupUi");
-const flightUi = document.getElementById("flightUi");
-const resultEl = document.getElementById("result");
-const stageNameEl = document.getElementById("stageName");
-const stageBtns = document.querySelectorAll(".stageBtn");
+// 結果（成功 or 失敗）になったら下のボタンを出す
+function showResultUi(won) {
+  setupUi.classList.add("hidden");
+  stageBar.classList.add("hidden");
+  flightUi.classList.add("hidden");
+  resultUi.classList.remove("hidden");
+  aimCtrl.classList.add("hidden");
+  const hasNext = won && currentStage + 1 < STAGES.length;
+  nextBtn.classList.toggle("hidden", !hasNext);
+}
 
-angleEl.addEventListener("input", () => { angleVal.textContent = angleEl.value; updateAim(); });
-fuelEl.addEventListener("input", () => { fuelVal.textContent = fuelEl.value; fuel = Number(fuelEl.value); });
+// --- ボタンの動作 ---
+document.getElementById("leftBtn").addEventListener("click", () => {
+  currentAngle = Math.max(-ANGLE_MAX, currentAngle - ANGLE_STEP);
+  updateAim();
+});
+document.getElementById("rightBtn").addEventListener("click", () => {
+  currentAngle = Math.min(ANGLE_MAX, currentAngle + ANGLE_STEP);
+  updateAim();
+});
 
 document.getElementById("launchBtn").addEventListener("click", () => {
-  launchDir = angleToDir(Number(angleEl.value));
+  launchDir = angleToDir(currentAngle);
   burning = true;
   state = "flight";
   setupUi.classList.add("hidden");
+  stageBar.classList.add("hidden");
   flightUi.classList.remove("hidden");
   aimLine.visible = false;
+  aimCtrl.classList.add("hidden");
 });
 
 document.getElementById("cutBtn").addEventListener("click", () => {
@@ -272,11 +318,8 @@ document.getElementById("cutBtn").addEventListener("click", () => {
 });
 
 document.getElementById("resetBtn").addEventListener("click", resetToSetup);
-
-// ステージボタン：押したそのステージを読み込む
-stageBtns.forEach((b) => {
-  b.addEventListener("click", () => loadStage(Number(b.dataset.stage)));
-});
+document.getElementById("retryBtn").addEventListener("click", resetToSetup);
+nextBtn.addEventListener("click", () => loadStage(currentStage + 1));
 
 // =============================================================
 // アニメーションループ
@@ -302,12 +345,13 @@ function animate() {
   goal.rotation.z += 0.01;
   stars.rotation.y += 0.0003;
 
+  // 発射前は ‹ › ボタンをロケットの位置に合わせ続ける
+  if (state === "setup") updateAimCtrlPos();
+
   if (state === "flight") {
-    // (1) エンジン噴射
-    if (burning && fuel > 0) {
+    // (1) エンジン噴射（燃料なし。切り離すまで噴射し続ける）
+    if (burning) {
       velocity.addScaledVector(launchDir, THRUST * dt);
-      fuel -= BURN_RATE * dt;
-      if (fuel <= 0) { fuel = 0; burning = false; }
     }
     flame.visible = burning;
 
@@ -330,12 +374,16 @@ function animate() {
     // (5) 判定：ゴール → 場外 → 墜落（どれかの惑星に近すぎ）
     if (rocket.position.distanceTo(goal.position) < GOAL_R) {
       state = "goal"; burning = false; flame.visible = false;
+      if (currentStage + 1 < STAGES.length) unlockStage(currentStage + 1);
+      showResultUi(true);
     } else if (rocket.position.length() > LOST_R) {
       state = "lost"; burning = false; flame.visible = false;
+      showResultUi(false);
     } else {
       for (const p of planets) {
         if (rocket.position.distanceTo(p.group.position) < p.r + 0.3) {
           state = "captured"; burning = false; flame.visible = false; rocket.visible = false;
+          showResultUi(false);
           break;
         }
       }
