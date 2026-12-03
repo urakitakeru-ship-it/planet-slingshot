@@ -147,11 +147,16 @@ let goalCount = 0;           // これまでのゴール回数
 let prevRoute = [];          // 前回ゴールしたときのルート（UFO配置に使う）
 const routePoints = [];      // 今飛んでいるルートの記録
 let ufos = [];               // 出現中のUFO { mesh, anchor, phase }
-const ANGLE_STEP = 5;        // ‹ › を1回押すと動く角度
+let angleStep = 5;           // ‹ › を1回押すと動く角度（細かく調整ステージは1°）
 const ANGLE_MAX = 80;        // 左右に振れる最大角度
-const PITCH_STEP = 5;        // ▼ ▲ を1回押すと動く角度
+let pitchStep = 5;           // ▼ ▲ を1回押すと動く角度
 const PITCH_MIN = -20;       // 下向きの限界
 const PITCH_MAX = 85;        // 上向きの限界
+const POS_STEP = 0.5;        // 発射位置の微調整の刻み
+let fineAim = false;         // 細かく調整できるステージか（角度1°＋位置微調整パネル）
+let hasThruster = false;     // 乗車中に一度だけ使える上向きスラスターがあるか
+let thrusterPower = 0;       // スラスターで上向きに加わる力
+let thrusterUsed = false;    // このラウンドでスラスターを使ったか
 
 const THRUST = 3.0;    // 加速の強さ（燃料はなし。切り離すまで噴射）
 const MIN_R = 1.5;     // 引力を頭打ちにする最小距離（無限大防止）
@@ -298,6 +303,44 @@ const STAGES = [
       { x: 4, z: -10, r: 1.6, gm: 150, move: null },
     ],
   },
+  {
+    // 計算で設計したスリングショット。強い惑星でヒュッと曲げ、弱い惑星がゴールへ寄せる。
+    // 発射位置と角度を細かく（1°／0.5）調整できる。おすすめ: 左に約9°・1.6秒で切り離し。
+    name: "ステージ12：重力スリングショット",
+    fineAim: true,
+    start: { x: 0, z: 9 },
+    goal:  { x: 14, z: -18 },
+    planets: [
+      { x: 3.5, z: -5,  r: 1.5, gm: 80, move: null }, // 強い（曲げる）
+      { x: 9,   z: -20, r: 1.2, gm: 50, move: null }, // 弱い（寄せる）
+    ],
+  },
+  {
+    // 強い惑星を大きく回り込む（約90°以上曲がる）U字軌道。弱い惑星が仕上げ。
+    // おすすめ: まっすぐ上（0°）・約2.1秒で切り離し。
+    name: "ステージ13：惑星まわりのUターン",
+    fineAim: true,
+    start: { x: 0, z: 9 },
+    goal:  { x: 14, z: -7.5 },
+    planets: [
+      { x: 5.5, z: -6, r: 1.5, gm: 220, move: null }, // 強い（大きく曲げる）
+      { x: 18,  z: -3, r: 1.2, gm: 40,  move: null }, // 弱い（寄せる）
+    ],
+  },
+  {
+    // 発射は水平のみ。高いゴールへ届くには、乗車中にスラスター（上向きの力）を
+    // 一度だけ点火するしかない＝スラスター必須。
+    // おすすめ: ほぼ正面・長めに噴射しつつ、惑星の手前あたりでスラスター点火。
+    name: "ステージ14：スラスターで飛び越えろ",
+    fineAim: true,
+    thruster: true,
+    thrusterPower: 6,
+    start: { x: 0, y: 0, z: 9 },
+    goal:  { x: 6, y: 6, z: -16 }, // 高い位置のゴール
+    planets: [
+      { x: 3.5, y: 0, z: -8, r: 1.6, gm: 150, move: null },
+    ],
+  },
 ];
 let currentStage = 0;
 
@@ -413,8 +456,8 @@ function frameStage(stage) {
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
   const span = Math.max(size.x, size.y, size.z) + 10;
-  if (is3D) {
-    // 3D：高さ(上下角)が見えるよう、やや低い横目線で全体を見る
+  if (is3D || stage.thruster) {
+    // 3D／スラスター：高さが見えるよう、やや低い横目線で全体を見る
     camera.position.set(center.x, center.y + span * 0.42, center.z + span * 1.02);
     camera.lookAt(center);
   } else {
@@ -434,6 +477,17 @@ function loadStage(index) {
 
   const stage = STAGES[index];
   is3D = !!stage.threeD;
+  // 細かく調整（角度1°＋発射位置パネル）
+  fineAim = !!stage.fineAim;
+  angleStep = fineAim ? 1 : 5;
+  pitchStep = fineAim ? 1 : 5;
+  // 上向きスラスター（乗車中に一度）
+  hasThruster = !!stage.thruster;
+  thrusterPower = stage.thrusterPower || 0;
+  thrusterUsed = false;
+  // 新しいステージでは発射角をリセット
+  currentAngle = 0;
+  currentPitch = 0;
   // 複数回ゴール＆UFOの初期化
   goalsNeeded = stage.goalsNeeded || 1;
   goalCount = 0;
@@ -457,7 +511,7 @@ function loadStage(index) {
     goal.position.clone(),
     new THREE.Vector3(goal.position.x, 0, goal.position.z),
   ]);
-  goalDrop.visible = is3D && goal.position.y > 0.1;
+  goalDrop.visible = (is3D || hasThruster) && goal.position.y > 0.1;
 
   // チェックポイント（あれば配置。高さ線も）
   hasCheckpoint = !!stage.checkpoint;
@@ -505,6 +559,8 @@ const resultEl = document.getElementById("result");
 const stageBar = document.getElementById("stageBar");
 const stageNum = document.getElementById("stageNum");
 const rideBtn = document.getElementById("rideBtn");
+const thrustBtn = document.getElementById("thrustBtn");
+const posCtrl = document.getElementById("posCtrl");
 const aimCtrl = document.getElementById("aimCtrl");
 const angleReadout = document.getElementById("angleReadout");
 const pitchRow = document.getElementById("pitchRow");
@@ -513,9 +569,18 @@ const nextBtn = document.getElementById("nextBtn");
 const contBtn = document.getElementById("contBtn");
 const retryBtn = document.getElementById("retryBtn");
 
-// ステージ切替ボタンは今は非表示（進行は「次のステージへ」だけ）
+// 画面上部にステージ選択ボタンを並べる。タップでそのステージへジャンプ。
 function buildStageBar() {
-  stageBar.classList.add("hidden");
+  stageBar.innerHTML = "";
+  STAGES.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.textContent = i + 1;                 // 番号だけ（コンパクト）
+    b.title = s.name;                       // ホバーでステージ名
+    if (i === currentStage) b.classList.add("active");
+    b.addEventListener("click", () => loadStage(i));
+    stageBar.appendChild(b);
+  });
+  stageBar.classList.remove("hidden");
 }
 
 // 照準（ロケットの向きと緑の線）を今の角度に合わせる
@@ -560,6 +625,9 @@ function resetToSetup() {
   aimLine.visible = true;
   aimCtrl.classList.remove("hidden");
   pitchRow.classList.toggle("hidden", !is3D); // 上下角は3Dステージだけ
+  posCtrl.classList.toggle("hidden", !fineAim); // 発射位置の微調整パネル
+  thrustBtn.classList.add("hidden");            // スラスターは飛行中だけ
+  thrusterUsed = false;                         // スラスターを使える状態に戻す
   // カメラを全体表示に戻す（乗車＝TPSから戻ってきたときのため）
   cameraMode = "overview";
   rideBtn.textContent = "乗車する";
@@ -575,6 +643,8 @@ function showResultUi(won) {
   setupUi.classList.add("hidden");
   stageBar.classList.add("hidden");
   flightUi.classList.add("hidden");
+  posCtrl.classList.add("hidden");
+  thrustBtn.classList.add("hidden");
   resultUi.classList.remove("hidden");
   aimCtrl.classList.add("hidden");
   contBtn.classList.add("hidden");
@@ -589,6 +659,8 @@ function showRoundClear() {
   setupUi.classList.add("hidden");
   stageBar.classList.add("hidden");
   flightUi.classList.add("hidden");
+  posCtrl.classList.add("hidden");
+  thrustBtn.classList.add("hidden");
   resultUi.classList.remove("hidden");
   aimCtrl.classList.add("hidden");
   contBtn.classList.remove("hidden");
@@ -598,20 +670,42 @@ function showRoundClear() {
 
 // --- ボタンの動作 ---
 document.getElementById("leftBtn").addEventListener("click", () => {
-  currentAngle = Math.max(-ANGLE_MAX, currentAngle - ANGLE_STEP);
+  currentAngle = Math.max(-ANGLE_MAX, currentAngle - angleStep);
   updateAim();
 });
 document.getElementById("rightBtn").addEventListener("click", () => {
-  currentAngle = Math.min(ANGLE_MAX, currentAngle + ANGLE_STEP);
+  currentAngle = Math.min(ANGLE_MAX, currentAngle + angleStep);
   updateAim();
 });
 document.getElementById("upBtn").addEventListener("click", () => {
-  currentPitch = Math.min(PITCH_MAX, currentPitch + PITCH_STEP);
+  currentPitch = Math.min(PITCH_MAX, currentPitch + pitchStep);
   updateAim();
 });
 document.getElementById("downBtn").addEventListener("click", () => {
-  currentPitch = Math.max(PITCH_MIN, currentPitch - PITCH_STEP);
+  currentPitch = Math.max(PITCH_MIN, currentPitch - pitchStep);
   updateAim();
+});
+
+// 発射位置の微調整（細かく調整ステージのみ表示）。発射前だけ効く
+function nudgeStart(dx, dz) {
+  if (state !== "setup") return;
+  START_POS.x += dx;
+  START_POS.z += dz;
+  rocket.position.copy(START_POS);
+  updateAim();
+  updateAimCtrlPos();
+}
+document.getElementById("posLeft").addEventListener("click", () => nudgeStart(-POS_STEP, 0));
+document.getElementById("posRight").addEventListener("click", () => nudgeStart(POS_STEP, 0));
+document.getElementById("posFwd").addEventListener("click", () => nudgeStart(0, -POS_STEP)); // 前（奥）へ
+document.getElementById("posBack").addEventListener("click", () => nudgeStart(0, POS_STEP));  // 後ろ（手前）へ
+
+// 乗車中に一度だけ：上向きスラスター点火
+thrustBtn.addEventListener("click", () => {
+  if (state !== "flight" || !hasThruster || thrusterUsed) return;
+  velocity.y += thrusterPower; // 上向きの力が一度だけ加わる
+  thrusterUsed = true;
+  thrustBtn.classList.add("hidden");
 });
 
 document.getElementById("launchBtn").addEventListener("click", () => {
@@ -620,6 +714,7 @@ document.getElementById("launchBtn").addEventListener("click", () => {
   state = "flight";
   setupUi.classList.add("hidden");
   stageBar.classList.add("hidden");
+  posCtrl.classList.add("hidden"); // 発射位置の微調整は発射前だけ
   flightUi.classList.remove("hidden");
   aimLine.visible = false;
   aimCtrl.classList.add("hidden");
@@ -713,6 +808,10 @@ function animate() {
   }
 
   if (state === "flight") {
+    // 乗車中（TPS）かつ未使用なら、上向きスラスターのボタンを出す
+    thrustBtn.classList.toggle("hidden",
+      !(hasThruster && !thrusterUsed && cameraMode === "tps"));
+
     // (1) エンジン噴射（燃料なし。切り離すまで噴射し続ける）
     if (burning) {
       velocity.addScaledVector(launchDir, THRUST * dt);

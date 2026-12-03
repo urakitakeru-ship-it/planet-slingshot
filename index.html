@@ -31,6 +31,31 @@
     #retryBtn, #resetBtn { background: #6a7bbd; color: #fff; }
     .hidden { display: none !important; }
 
+    /* 乗車中の上向きスラスター点火ボタン */
+    #thrustBtn {
+      position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%);
+      z-index: 11; padding: 14px 22px; border: 0; border-radius: 12px;
+      background: #ff5a4d; color: #fff; font-weight: 800; font-size: 16px;
+      font-family: system-ui, sans-serif; cursor: pointer;
+      box-shadow: 0 0 18px rgba(255, 90, 77, 0.7); white-space: nowrap;
+    }
+
+    /* 発射位置の微調整パネル（左下） */
+    #posCtrl {
+      position: fixed; left: 12px; bottom: 20px; z-index: 10;
+      display: flex; flex-direction: column; gap: 6px; align-items: center;
+      background: rgba(10, 16, 32, 0.7); padding: 8px 10px; border-radius: 10px;
+      font-family: system-ui, sans-serif; user-select: none;
+    }
+    #posCtrl .posTitle { color: #8fe9ff; font-weight: 800; font-size: 12px; }
+    #posCtrl .posRow { display: flex; align-items: center; gap: 6px; }
+    #posCtrl .posRow span { color: #cfe0ff; font-size: 11px; min-width: 26px; text-align: center; }
+    #posCtrl .posBtn {
+      width: 34px; height: 34px; border-radius: 8px; border: 1px solid #2a3350;
+      background: rgba(42, 51, 80, 0.85); color: #8fe9ff; font-size: 15px;
+      font-weight: 800; cursor: pointer;
+    }
+
     /* 画面右上のステージ番号 */
     #stageNum {
       position: fixed; top: 10px; right: 12px; z-index: 10;
@@ -44,17 +69,16 @@
     #flightUi, #resultUi { display: flex; gap: 8px; }
     #flightUi button, #resultUi button { flex: 1; }
 
-    /* 解放済みステージの切り替え（画面上部。2つ以上解放されたら出る） */
+    /* ステージ選択バー（画面上部左。タップでそのステージへジャンプ。右上の番号の分はあける） */
     #stageBar {
-      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
-      z-index: 10; display: flex; gap: 6px; justify-content: center;
+      position: fixed; top: 8px; left: 8px; right: 110px;
+      z-index: 10; display: flex; gap: 5px; justify-content: flex-start;
       flex-wrap: wrap;                      /* 数が増えたら折り返す */
-      max-width: calc(100vw - 12px);
     }
     #stageBar button {
-      padding: 6px 10px; min-width: 0; border-radius: 8px; font-size: 12px;
+      min-width: 30px; padding: 5px 7px; border: 0; border-radius: 8px; font-size: 13px;
       background: rgba(42, 51, 80, 0.85); color: #cfe0ff; font-weight: bold;
-      white-space: nowrap;                 /* 「ステージ1」を1行に */
+      cursor: pointer;
     }
     #stageBar button.active { background: #8fe9ff; color: #04121f; }
 
@@ -112,11 +136,11 @@
       <button id="launchBtn">発射！</button>
     </div>
 
-    <!-- 発射後に出る操作 -->
+    <!-- 発射後に出る操作（やり直しと乗車するの位置を入れ替え） -->
     <div id="flightUi" class="hidden">
       <button id="cutBtn">切り離し</button>
-      <button id="rideBtn">乗車する</button>
       <button id="resetBtn">やり直し</button>
+      <button id="rideBtn">乗車する</button>
     </div>
 
     <!-- 結果後に出る操作 -->
@@ -124,6 +148,24 @@
       <button id="contBtn" class="hidden">つづけて発射</button>
       <button id="nextBtn" class="hidden">次のステージへ</button>
       <button id="retryBtn">もう一度</button>
+    </div>
+  </div>
+
+  <!-- 乗車中に一度だけ押せる上向きスラスター（スラスターありステージのみ） -->
+  <button id="thrustBtn" class="hidden">🚀 スラスター点火</button>
+
+  <!-- 発射位置の微調整（細かく調整できるステージだけ表示） -->
+  <div id="posCtrl" class="hidden">
+    <div class="posTitle">発射位置</div>
+    <div class="posRow">
+      <button id="posLeft"  class="posBtn" aria-label="左へ">◀</button>
+      <span>左右</span>
+      <button id="posRight" class="posBtn" aria-label="右へ">▶</button>
+    </div>
+    <div class="posRow">
+      <button id="posFwd"  class="posBtn" aria-label="前へ">▲</button>
+      <span>前後</span>
+      <button id="posBack" class="posBtn" aria-label="後ろへ">▼</button>
     </div>
   </div>
 
